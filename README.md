@@ -4,8 +4,14 @@ Feeds for a misk service: the tables are the feed. Every mutation NULLs a row's 
 publisher hands out fresh, increasing ids under a row lock; consumers page `feed_sync_id > cursor`
 and see every row's latest state at least once, in an order with no gaps behind the cursor.
 
-`tcj:misk-feedz:0.1.0`, package `tcj.feedz`. MySQL, `misk-jdbc`. Not published: consume it with a
-sibling checkout and `includeBuild("../misk-feedz")`.
+`tcj:misk-feedz:0.1.0`, package `tcj.feedz`. MySQL, `misk-jdbc`. It is not on Maven Central: consumers
+pull it from this repository as a Gradle source dependency in `settings.gradle.kts` (version `0.1.0`
+resolves to the git tag `0.1.0`), or build it from a sibling checkout:
+
+    sourceControl {
+      gitRepository(uri("https://github.com/traviscj/misk-feedz.git")) { producesModule("tcj:misk-feedz") }
+    }
+    // or: file("../misk-feedz").takeIf { it.isDirectory }?.let { includeBuild(it) }
 
 ## Wiring
 
