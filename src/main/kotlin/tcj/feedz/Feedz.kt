@@ -183,6 +183,12 @@ class CursorStore(private val db: FeedzDb, private val registry: FeedRegistry, p
     }
   }
 
+  /** One shard's cursor as it stands, without creating it. */
+  fun get(consumer: String, feed: String, shard: Int = 0): Cursor? {
+    registry[feed]
+    return db.tx { c -> rows(c, consumer, feed, lock = false).firstOrNull { it.shard == shard } }
+  }
+
   /**
    * Records that the consumer has processed everything up to [token]. Forward-only: a token at or
    * behind the cursor is a no-op (false). A disabled cursor refuses, so a consumer finishing a batch

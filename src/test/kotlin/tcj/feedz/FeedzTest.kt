@@ -219,6 +219,18 @@ class FeedzTest {
   }
 
   @Test
+  fun `consumer names are stored decoded, however the client escaped the path`() {
+    widget("a")
+    feedz.publisher.publishAll()
+    ok(get("/_feeds/fetch/widgets?consumer=worker%3Agray"))
+    assertThat(ok(post("/_feeds/widgets/cursors/worker%3Agray/commit?token=1", "alice")).body["advanced"]).isEqualTo(true)
+    assertThat(ok(post("/_feeds/widgets/cursors/worker:gray/disable")).body["changed"]).isEqualTo(1.0)
+    assertThat(ok(get("/_feeds/status")).list("cursors").map { it["consumer"] }).containsExactly("worker:gray")
+    assertThat(feedz.cursors.get("worker:gray", "widgets")!!.token).isEqualTo("1")
+    assertThat(feedz.cursors.get("nobody", "widgets")).isNull()
+  }
+
+  @Test
   fun `turning a cursor off is told apart from it advancing`() {
     widget("a"); widget("b")
     feedz.publisher.publishAll()

@@ -70,7 +70,7 @@ class FeedzWiringTest {
   fun `the page is a tab of the admin dashboard`() {
     val (code, html) = get("/_admin/feedz/", "root")
     assertThat(code).isEqualTo(200)
-    assertThat(html).contains("<iframe").contains("/_feeds/ui").contains("Feeds")
+    assertThat(html).contains("<iframe").contains("/_feeds/ui").contains("Feeds").doesNotContain("Failed to load tab")
     assertThat(get("/_admin/feedz/", null).first).describedAs("the dashboard's own access rule applies").isEqualTo(401)
     assertThat(get("/_feeds/ui", null).second).contains("<title>feedz</title>")
   }

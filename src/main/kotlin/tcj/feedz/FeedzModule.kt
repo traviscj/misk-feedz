@@ -151,6 +151,13 @@ private inline fun <T> web(block: () -> T): T = try {
   throw WebActionException(e.status, e.message ?: "error", e.message ?: "error")
 }
 
+/** misk hands path parameters over still percent-encoded; names are stored decoded ("worker:gray", not "worker%3Agray"). */
+private fun String.pathDecoded(): String = try {
+  java.net.URLDecoder.decode(replace("+", "%2B"), Charsets.UTF_8)
+} catch (e: IllegalArgumentException) {
+  badRequest("bad percent-encoding in path")
+}
+
 class FeedzFetchAction @Inject constructor(private val feedz: Feedz, private val call: ActionScoped<HttpCall>) : WebAction {
   /**
    * `GET /_feeds/fetch/{feed}?after=<cursor>&limit=100[&shard=0&shard_count=4]`: stateless, the caller keeps its position.
@@ -158,7 +165,7 @@ class FeedzFetchAction @Inject constructor(private val feedz: Feedz, private val
    * Any other query parameter reaches the feed's fetch as a filter.
    */
   @Get("/_feeds/fetch/{feed}") @FeedzReadAccess @ResponseContentType(JSON)
-  fun fetch(@PathParam feed: String, @QueryParam after: Long?, @QueryParam limit: Int?, @QueryParam shard: Int?, @QueryParam shard_count: Int?, @QueryParam consumer: String?): FeedPage = web {
+  fun fetch(@PathParam("feed") feedPath: String, @QueryParam after: Long?, @QueryParam limit: Int?, @QueryParam shard: Int?, @QueryParam shard_count: Int?, @QueryParam consumer: String?): FeedPage = web { val feed = feedPath.pathDecoded();
     val url = call.get().url
     val params = url.queryParameterNames.filter { it !in RESERVED }.associateWith { url.queryParameter(it) ?: "" }
     if (consumer == null) return@web feedz.fetch(feed, after ?: 0, limit ?: 100, shard, shard_count, params)
@@ -180,34 +187,34 @@ class FeedzActions @Inject constructor(private val feedz: Feedz) : WebAction {
   fun publish(@QueryParam feed: String?): Published = web { Published(feedz.publisher.publishAll(feed, force = true)) }
 
   @Post("/_feeds/{feed}/pause") @FeedzAdminAccess @ResponseContentType(JSON)
-  fun pause(@PathParam feed: String): Changed = web { feedz.publisher.setEnabled(feed, false); Changed(1) }
+  fun pause(@PathParam("feed") feedPath: String): Changed = web { val feed = feedPath.pathDecoded(); feedz.publisher.setEnabled(feed, false); Changed(1) }
 
   @Post("/_feeds/{feed}/resume") @FeedzAdminAccess @ResponseContentType(JSON)
-  fun resume(@PathParam feed: String): Changed = web { feedz.publisher.setEnabled(feed, true); Changed(1) }
+  fun resume(@PathParam("feed") feedPath: String): Changed = web { val feed = feedPath.pathDecoded(); feedz.publisher.setEnabled(feed, true); Changed(1) }
 
   /** A consumer records that it has processed everything up to `token` (the `cursor` of the page it fetched). */
   @Post("/_feeds/{feed}/cursors/{consumer}/commit") @FeedzReadAccess @ResponseContentType(JSON)
-  fun commit(@PathParam feed: String, @PathParam consumer: String, @QueryParam token: Long?, @QueryParam shard: Int?): Committed = web {
+  fun commit(@PathParam("feed") feedPath: String, @PathParam("consumer") consumerPath: String, @QueryParam token: Long?, @QueryParam shard: Int?): Committed = web { val feed = feedPath.pathDecoded(); val consumer = consumerPath.pathDecoded();
     Committed(feedz.cursors.commit(consumer, feed, shard ?: 0, token ?: badRequest("token is required")))
   }
 
   @Post("/_feeds/{feed}/cursors/{consumer}/enable") @FeedzAdminAccess @ResponseContentType(JSON)
-  fun enable(@PathParam feed: String, @PathParam consumer: String, @QueryParam shard: Int?): Changed = web { Changed(feedz.cursors.setEnabled(consumer, feed, shard, true)) }
+  fun enable(@PathParam("feed") feedPath: String, @PathParam("consumer") consumerPath: String, @QueryParam shard: Int?): Changed = web { val feed = feedPath.pathDecoded(); val consumer = consumerPath.pathDecoded(); Changed(feedz.cursors.setEnabled(consumer, feed, shard, true)) }
 
   @Post("/_feeds/{feed}/cursors/{consumer}/disable") @FeedzAdminAccess @ResponseContentType(JSON)
-  fun disable(@PathParam feed: String, @PathParam consumer: String, @QueryParam shard: Int?): Changed = web { Changed(feedz.cursors.setEnabled(consumer, feed, shard, false)) }
+  fun disable(@PathParam("feed") feedPath: String, @PathParam("consumer") consumerPath: String, @QueryParam shard: Int?): Changed = web { val feed = feedPath.pathDecoded(); val consumer = consumerPath.pathDecoded(); Changed(feedz.cursors.setEnabled(consumer, feed, shard, false)) }
 
   /** Operator rewind or skip-ahead; no `token` (or 0) = from the start. */
   @Post("/_feeds/{feed}/cursors/{consumer}/seek") @FeedzAdminAccess @ResponseContentType(JSON)
-  fun seek(@PathParam feed: String, @PathParam consumer: String, @QueryParam token: Long?, @QueryParam shard: Int?): Changed = web { Changed(feedz.cursors.seek(consumer, feed, shard, token)) }
+  fun seek(@PathParam("feed") feedPath: String, @PathParam("consumer") consumerPath: String, @QueryParam token: Long?, @QueryParam shard: Int?): Changed = web { val feed = feedPath.pathDecoded(); val consumer = consumerPath.pathDecoded(); Changed(feedz.cursors.seek(consumer, feed, shard, token)) }
 
   @Post("/_feeds/{feed}/cursors/{consumer}/reshard") @FeedzAdminAccess @ResponseContentType(JSON)
-  fun reshard(@PathParam feed: String, @PathParam consumer: String, @QueryParam shard_count: Int?): Changed = web {
+  fun reshard(@PathParam("feed") feedPath: String, @PathParam("consumer") consumerPath: String, @QueryParam shard_count: Int?): Changed = web { val feed = feedPath.pathDecoded(); val consumer = consumerPath.pathDecoded();
     Changed(feedz.cursors.reshard(consumer, feed, shard_count ?: badRequest("shard_count is required")).size)
   }
 
   @Delete("/_feeds/{feed}/cursors/{consumer}") @FeedzAdminAccess @ResponseContentType(JSON)
-  fun delete(@PathParam feed: String, @PathParam consumer: String): Changed = web { Changed(feedz.cursors.delete(consumer, feed)) }
+  fun delete(@PathParam("feed") feedPath: String, @PathParam("consumer") consumerPath: String): Changed = web { val feed = feedPath.pathDecoded(); val consumer = consumerPath.pathDecoded(); Changed(feedz.cursors.delete(consumer, feed)) }
 }
 
 private val PAGE: String by lazy {
