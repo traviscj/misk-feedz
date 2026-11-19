@@ -1,0 +1,8 @@
+CREATE TABLE gadgets (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  label VARCHAR(255) NOT NULL,
+  shard INT NOT NULL DEFAULT 0,
+  feed_sync_id BIGINT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY u_fsi (feed_sync_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4

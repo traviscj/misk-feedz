@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>feedz</title>
+<style>
+:root{--bg:#0b0e11;--fg:#d7dde3;--dim:#6b7580;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--sel:#1f6feb33;--line:#ffffff14;--stripe:#ffffff08;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+@media (prefers-color-scheme: light){:root{--bg:#fff;--fg:#1b1f24;--dim:#6e7781;--ok:#1a7f37;--warn:#9a6700;--bad:#cf222e;--sel:#0969da22;--line:#0000001f;--stripe:#00000008}}
+body{background:var(--bg);color:var(--fg);font:12px/1.25 var(--mono);margin:0;padding:6px 12px}
+h2{font-size:12px;margin:8px 0 2px;color:var(--dim);font-weight:400;text-transform:uppercase;letter-spacing:.08em}
+table{border-collapse:collapse}
+th,td{padding:1px 10px 1px 6px;white-space:nowrap;text-align:left}
+th{color:var(--dim);font-weight:400;border-bottom:1px solid var(--line)}
+th.n,td.n{text-align:right;font-variant-numeric:tabular-nums}
+tbody tr:nth-child(even){background:var(--stripe)}
+tbody tr{cursor:pointer}tbody tr.sel{background:var(--sel)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad);font-weight:700}.dim{color:var(--dim)}
+.wrap{overflow-x:auto}
+#top{display:flex;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:3px}
+#top b{font-weight:700}
+button,input{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);padding:0 6px;border-radius:2px}
+button{cursor:pointer}button:hover{border-color:var(--fg)}
+input{width:9ch}
+#cmds div{display:flex;gap:8px;align-items:baseline;padding:1px 0}
+#cmds code{white-space:pre-wrap;word-break:break-all;flex:1}
+#log{white-space:pre-wrap;word-break:break-all;max-height:14em;overflow:auto}
+td.err{white-space:normal;max-width:40ch}
+</style>
+</head>
+<body>
+<div id="top"><b>feedz</b><span id="host"></span><span id="clock" class="dim"></span><span id="sum"></span><span id="stale"></span></div>
+
+<h2>feeds</h2>
+<div class="wrap"><table><thead><tr>
+<th>feed</th><th>table</th><th class="n">sequence</th><th class="n">rows</th><th class="n">pending</th><th class="n">held</th><th>publishing</th><th class="n">cursors</th><th class="n">max lag</th>
+</tr></thead><tbody id="feeds"></tbody></table></div>
+
+<h2>cursors</h2>
+<div class="wrap"><table><thead><tr>
+<th>consumer</th><th>feed</th><th class="n">shard</th><th class="n">token</th><th class="n">lag</th><th>state</th><th>advanced</th><th class="n">age</th><th>changed</th><th class="n">age</th><th>polled</th><th class="n">age</th><th>last error</th>
+</tr></thead><tbody id="cursors"></tbody></table></div>
+
+<h2 id="cmdh">commands</h2>
+<div id="cmds" class="dim">select a feed or cursor row</div>
+
+<h2>log</h2>
+<div id="log" class="dim"></div>
+
+<script>
+'use strict';
+const INTERVAL_MS = 2000, STALL_S = 60;
+// Dev convenience for header-authenticated services: ?hdr.X-Some-User=alice is sent as a header on every call.
+const HEADERS = {};
+for (const [k, v] of new URLSearchParams(location.search)) if (k.startsWith('hdr.')) HEADERS[k.slice(4)] = v;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hms = iso => iso ? new Date(iso).toLocaleTimeString([], {hour12: false}) : '';
+function age(iso, now) {
+  if (!iso) return null;
+  const s = Math.max(0, (now - new Date(iso)) / 1000);
+  return s;
+}
+function fmtAge(s) {
+  if (s == null) return '';
+  if (s < 90) return Math.round(s) + 's';
+  if (s < 5400) return Math.round(s / 60) + 'm';
+  if (s < 129600) return Math.round(s / 3600) + 'h';
+  return Math.round(s / 86400) + 'd';
+}
+function cursorState(c, now) {
+  if (!c.enabled) return ['off', 'bad'];
+  if (c.last_error) return ['failing', 'bad'];
+  if (!c.lag) return ['caught up', 'ok'];
+  const a = age(c.last_advanced_at || c.created_at, now);
+  if (a > STALL_S) return ['stalled', 'warn'];
+  return ['behind', ''];
+}
+
+let data = null, sel = null; // sel: {kind:'feed', feed} | {kind:'cursor', feed, consumer, shard}
+
+function render() {
+  if (!data) return;
+  const now = new Date(data.now);
+  $('clock').textContent = 'server ' + hms(data.now);
+  const pend = data.feeds.reduce((a, f) => a + f.pending, 0);
+  const off = data.cursors.filter(c => !c.enabled).length, paused = data.feeds.filter(f => !f.publishing_enabled).length;
+  $('sum').innerHTML = `${data.feeds.length} feeds · ${data.cursors.length} cursors · <span class="${pend ? 'warn' : 'dim'}">${pend} pending</span>` +
+    (paused ? ` · <span class="bad">${paused} paused</span>` : '') + (off ? ` · <span class="bad">${off} off</span>` : '');
+  $('feeds').innerHTML = data.feeds.map(f => {
+    const cs = data.cursors.filter(c => c.feed === f.feed);
+    const lag = cs.reduce((a, c) => Math.max(a, c.lag || 0), 0);
+    const on = sel && sel.kind === 'feed' && sel.feed === f.feed;
+    return `<tr data-feed="${esc(f.feed)}" class="${on ? 'sel' : ''}"><td>${esc(f.feed)}</td><td class="dim">${esc(f.table)}</td><td class="n">${f.sequence}</td><td class="n">${f.rows}</td>` +
+      `<td class="n ${f.pending ? 'warn' : 'dim'}">${f.pending}</td><td class="n ${f.held ? '' : 'dim'}">${f.held}</td>` +
+      `<td class="${f.publishing_enabled ? 'ok' : 'bad'}">${f.publishing_enabled ? 'on' : 'paused'}</td><td class="n ${cs.length ? '' : 'dim'}">${cs.length}</td><td class="n ${lag ? 'warn' : 'dim'}">${lag}</td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="dim">no feeds registered</td></tr>';
+  $('cursors').innerHTML = data.cursors.map(c => {
+    const [st, cls] = cursorState(c, now);
+    const adv = age(c.last_advanced_at, now), chg = age(c.updated_at, now), poll = age(c.last_poll_at, now);
+    const on = sel && sel.kind === 'cursor' && sel.feed === c.feed && sel.consumer === c.consumer && sel.shard === c.shard;
+    return `<tr data-feed="${esc(c.feed)}" data-consumer="${esc(c.consumer)}" data-shard="${c.shard}" class="${on ? 'sel' : ''}">` +
+      `<td>${esc(c.consumer)}${c.in_process ? ' <span class="dim">(local)</span>' : ''}</td><td>${esc(c.feed)}</td><td class="n">${c.shard}/${c.shard_count}</td>` +
+      `<td class="n">${esc(c.token ?? '-')}</td><td class="n ${c.lag ? 'warn' : 'dim'}">${c.lag ?? ''}</td><td class="${cls}">${st}</td>` +
+      `<td>${hms(c.last_advanced_at) || '<span class="dim">never</span>'}</td><td class="n ${c.lag && adv > STALL_S ? 'warn' : 'dim'}">${fmtAge(adv)}</td>` +
+      `<td>${hms(c.updated_at)}</td><td class="n dim">${fmtAge(chg)}</td>` +
+      `<td>${hms(c.last_poll_at)}</td><td class="n ${poll > STALL_S ? 'bad' : 'dim'}">${fmtAge(poll)}</td>` +
+      `<td class="err ${c.last_error ? 'bad' : 'dim'}">${esc(c.last_error || (c.last_error_at ? 'ok since ' + hms(c.last_error_at) : ''))}</td></tr>`;
+  }).join('') || '<tr><td colspan="13" class="dim">no cursors yet: one appears the first time a consumer fetches with ?consumer=NAME</td></tr>';
+  renderCommands();
+}
+
+function commandsFor(s) {
+  const f = encodeURIComponent(s.feed);
+  if (s.kind === 'feed') {
+    const row = data.feeds.find(x => x.feed === s.feed);
+    return [
+      ['GET', `/_feeds/fetch/${f}?after=0&limit=5`, 'fetch'],
+      ['POST', `/_feeds/publish?feed=${f}`, 'publish now'],
+      row && row.publishing_enabled ? ['POST', `/_feeds/${f}/pause`, 'pause'] : ['POST', `/_feeds/${f}/resume`, 'resume'],
+    ];
+  }
+  const base = `/_feeds/${f}/cursors/${encodeURIComponent(s.consumer)}`, sh = `shard=${s.shard}`;
+  const row = data.cursors.find(x => x.feed === s.feed && x.consumer === s.consumer && x.shard === s.shard);
+  const sharding = row && row.shard_count > 1 ? `&shard=${s.shard}&shard_count=${row.shard_count}` : '';
+  return [
+    ['GET', `/_feeds/fetch/${f}?consumer=${encodeURIComponent(s.consumer)}${sharding}&limit=5`, 'fetch'],
+    row && row.enabled ? ['POST', `${base}/disable?${sh}`, 'disable'] : ['POST', `${base}/enable?${sh}`, 'enable'],
+    ['POST', `${base}/seek?${sh}&token=`, 'seek', 'token', '0'],
+    ['POST', `${base}/reshard?shard_count=`, 'reshard', 'shards', String(row ? row.shard_count : 1)],
+    ['DELETE', base, 'delete all shards', 'type consumer name', ''],
+  ];
+}
+
+function curl(method, path) {
+  const h = Object.entries(HEADERS).map(([k, v]) => ` -H '${k}: ${v}'`).join('');
+  return `curl -s${method === 'GET' ? '' : ' -X ' + method}${h} '${location.origin}${path}'`;
+}
+
+let shownFor = null;
+function renderCommands() {
+  if (!sel) return;
+  const key = JSON.stringify(sel) + '|' + JSON.stringify(commandsFor(sel).map(c => c[1]));
+  if (key === shownFor) return; // keep typed input across refreshes
+  shownFor = key;
+  $('cmdh').textContent = 'commands · ' + (sel.kind === 'feed' ? sel.feed : `${sel.consumer} / ${sel.feed} / shard ${sel.shard}`);
+  $('cmds').className = '';
+  $('cmds').innerHTML = commandsFor(sel).map((c, i) =>
+    `<div><button data-i="${i}">${esc(c[2])}</button>${c[3] !== undefined ? `<input data-arg="${i}" placeholder="${esc(c[3])}" value="${esc(c[4])}" style="width:${Math.max(9, c[3].length + 2)}ch">` : ''}<code class="dim" data-code="${i}"></code></div>`).join('');
+  syncCode();
+}
+function pathOf(i) {
+  const c = commandsFor(sel)[i], inp = document.querySelector(`[data-arg="${i}"]`);
+  return c[0] === 'DELETE' ? c[1] : c[1] + (inp ? encodeURIComponent(inp.value.trim()) : '');
+}
+function syncCode() {
+  if (!sel) return;
+  commandsFor(sel).forEach((c, i) => { const el = document.querySelector(`[data-code="${i}"]`); if (el) el.textContent = curl(c[0], pathOf(i)); });
+}
+
+function log(line, cls) {
+  const el = document.createElement('div');
+  el.className = cls || '';
+  el.textContent = new Date().toLocaleTimeString([], {hour12: false}) + '  ' + line;
+  $('log').prepend(el);
+  while ($('log').childElementCount > 200) $('log').lastChild.remove();
+}
+
+async function run(i) {
+  const c = commandsFor(sel)[i], path = pathOf(i);
+  if (c[0] === 'DELETE') {
+    const inp = document.querySelector(`[data-arg="${i}"]`);
+    if (inp.value.trim() !== sel.consumer) { log(`delete not sent: type "${sel.consumer}" in the box to confirm`, 'warn'); return; }
+  }
+  try {
+    const r = await fetch(path, {method: c[0], headers: HEADERS, credentials: 'same-origin', signal: AbortSignal.timeout(8000)});
+    const text = await r.text();
+    log(`${c[0]} ${path} -> ${r.status} ${text.slice(0, 2000)}`, r.ok ? '' : 'bad');
+  } catch (e) {
+    log(`${c[0]} ${path} -> ${e}`, 'bad');
+  }
+  clearTimeout(timer); tick();
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('#cmds button');
+  if (b) { run(+b.dataset.i); return; }
+  const tr = e.target.closest('tbody tr[data-feed]');
+  if (!tr) return;
+  sel = tr.dataset.consumer !== undefined
+    ? {kind: 'cursor', feed: tr.dataset.feed, consumer: tr.dataset.consumer, shard: +tr.dataset.shard}
+    : {kind: 'feed', feed: tr.dataset.feed};
+  render();
+});
+document.addEventListener('input', e => { if (e.target.matches('#cmds input')) syncCode(); });
+
+let live = true, inflight = false, timer = null, staleSince = null;
+async function tick() {
+  if (!live || inflight || document.hidden) return;
+  inflight = true;
+  try {
+    const r = await fetch('/_feeds/status', {headers: HEADERS, credentials: 'same-origin', signal: AbortSignal.timeout(8000)});
+    if (!r.ok) throw new Error(r.status + ' ' + (await r.text()).slice(0, 200));
+    data = await r.json();
+    staleSince = null;
+    $('stale').textContent = '';
+    render();
+  } catch (e) {
+    $('stale').className = 'bad';
+    staleSince = staleSince || new Date();
+    $('stale').textContent = 'STALE since ' + staleSince.toLocaleTimeString([], {hour12: false}) + ': ' + e.message;
+  } finally {
+    inflight = false;
+    if (live && !document.hidden) timer = setTimeout(tick, INTERVAL_MS);
+  }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { clearTimeout(timer); tick(); } });
+window.addEventListener('pagehide', () => { live = false; clearTimeout(timer); });
+window.addEventListener('pageshow', e => { if (e.persisted) { live = true; tick(); } });
+$('host').textContent = location.host;
+tick();
+</script>
+</body>
+</html>

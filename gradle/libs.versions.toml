@@ -1,0 +1,27 @@
+[versions]
+junit = "5.11.4"
+kotlin = "2.3.10"
+misk = "2026.11.09.204108-cf4eca4"
+
+[libraries]
+assertj = { module = "org.assertj:assertj-core", version = "3.27.3" }
+junitBom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junitApi = { module = "org.junit.jupiter:junit-jupiter-api" }
+junitEngine = { module = "org.junit.jupiter:junit-jupiter-engine" }
+junitPlatformLauncher = { module = "org.junit.platform:junit-platform-launcher" }
+
+misk = { module = "com.squareup.misk:misk", version.ref = "misk" }
+miskActions = { module = "com.squareup.misk:misk-actions", version.ref = "misk" }
+miskAdmin = { module = "com.squareup.misk:misk-admin", version.ref = "misk" }
+miskConfig = { module = "com.squareup.misk:misk-config", version.ref = "misk" }
+miskCore = { module = "com.squareup.misk:misk-core", version.ref = "misk" }
+miskInject = { module = "com.squareup.misk:misk-inject", version.ref = "misk" }
+miskJdbc = { module = "com.squareup.misk:misk-jdbc", version.ref = "misk" }
+miskService = { module = "com.squareup.misk:misk-service", version.ref = "misk" }
+miskTesting = { module = "com.squareup.misk:misk-testing", version.ref = "misk" }
+moshi = { module = "com.squareup.moshi:moshi", version = "1.15.2" }
+mysql = { module = "com.mysql:mysql-connector-j", version = "8.4.0" }
+slf4jSimple = { module = "org.slf4j:slf4j-simple", version = "2.0.16" }
+
+[plugins]
+kotlinJvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
