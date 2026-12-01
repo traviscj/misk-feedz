@@ -1,5 +1,7 @@
 # misk-feedz
 
+[![ci](https://github.com/traviscj/misk-feedz/actions/workflows/ci.yml/badge.svg)](https://github.com/traviscj/misk-feedz/actions/workflows/ci.yml)
+
 Feeds for a misk service: the tables are the feed. Every mutation NULLs a row's `feed_sync_id`; a
 publisher hands out fresh, increasing ids under a row lock; consumers page `feed_sync_id > cursor`
 and see every row's latest state at least once, in an order with no gaps behind the cursor.
