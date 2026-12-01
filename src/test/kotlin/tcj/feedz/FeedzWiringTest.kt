@@ -58,9 +58,11 @@ class FeedzWiringTest {
   fun `the loop publishes and feeds in-process consumers on its own`() {
     db.tx { c -> c.exec("INSERT INTO widgets (name) VALUES ('a'), ('b'), ('c')") }
     val deadline = System.nanoTime() + 10_000_000_000
-    while (Sink.seen.size < 3 && System.nanoTime() < deadline) Thread.sleep(20)
+    // The consumer sees a page before its cursor is committed: wait for the commit too, not just the callback.
+    fun cursor() = feedz.status().cursors.singleOrNull { it.consumer == "sink" }
+    while ((Sink.seen.size < 3 || cursor()?.token != "3" || cursor()?.lag != 0L) && System.nanoTime() < deadline) Thread.sleep(20)
     assertThat(Sink.seen).containsExactly("a", "b", "c")
-    val cur = feedz.status().cursors.single { it.consumer == "sink" }
+    val cur = cursor()!!
     assertThat(cur.token).isEqualTo("3")
     assertThat(cur.lag).isEqualTo(0)
     assertThat(cur.last_poll_at).isNotNull()
